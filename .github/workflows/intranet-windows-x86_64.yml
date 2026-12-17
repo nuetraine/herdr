@@ -1,7 +1,6 @@
 name: Intranet Windows x86_64
 
 on:
-  push:
   pull_request:
   workflow_dispatch:
 
