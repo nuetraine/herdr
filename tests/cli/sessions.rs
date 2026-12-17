@@ -650,11 +650,13 @@ fn server_stop_then_restart_restores_pane_history() {
         .expect("restored pane should exist")
         .to_string();
 
+    assert!(!config_home
+        .join(app_dir_name())
+        .join("session-history.json")
+        .exists());
     assert!(
-        wait_until(Duration::from_secs(3), Duration::from_millis(25), || {
-            pane_read_recent_contains(&socket_path, &restored_pane_id, marker)
-        }),
-        "restarted server should restore saved pane history"
+        !pane_read_recent_contains(&socket_path, &restored_pane_id, marker),
+        "pane history must not be persisted to disk even when pane_history = true"
     );
 
     cleanup_spawned_herdr(restarted, base);

@@ -3,9 +3,6 @@
 //! Centralizes OS-dependent behavior behind a clean boundary so core
 //! modules don't scatter `#[cfg]` branches through product logic.
 
-#[cfg(unix)]
-pub(crate) mod ssh_agent;
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 // Native adapters construct only the event classifications their OS can report.
 #[allow(dead_code)]
@@ -525,20 +522,6 @@ pub(crate) fn read_limited_reader(
     }
 }
 
-#[derive(Debug, Clone)]
-pub(crate) struct RemoteSshConfigPaths {
-    pub(crate) user_config: Option<std::path::PathBuf>,
-    pub(crate) system_config: Option<std::path::PathBuf>,
-    pub(crate) multiplexing: bool,
-}
-
-pub(crate) const REMOTE_BRIDGE_IDLE_TIMEOUT_SUPPORTED: bool =
-    cfg!(any(target_os = "linux", target_os = "macos"));
-
-#[cfg(unix)]
-mod remote_bridge;
-#[cfg(all(test, unix))]
-mod remote_bridge_tests;
 #[cfg(unix)]
 mod unix_common;
 /// Other Unix platforms keep their existing input admission policy.
@@ -561,8 +544,8 @@ impl PtyInputGuard {
 pub(crate) mod unix_image_files;
 #[cfg(unix)]
 pub(crate) use unix_common::{
-    begin_cli_output, end_cli_output, forward_remote_bridge_stdio, ignore_server_hangup,
-    local_stream_peer_description, spawn_server_signal_monitor, ChildPipe, RemoteBridgeWake,
+    begin_cli_output, end_cli_output, ignore_server_hangup,
+    local_stream_peer_description, spawn_server_signal_monitor, ChildPipe,
 };
 
 mod client_state;

@@ -43,15 +43,9 @@ pub(super) fn write_remote_image_to_server(
 }
 
 pub(super) fn client_remote_image_paste_key(
-    config: &crate::config::Config,
+    _config: &crate::config::Config,
 ) -> Option<(crossterm::event::KeyCode, crossterm::event::KeyModifiers)> {
-    match config.remote_image_paste_key() {
-        Ok(key) => key,
-        Err(diagnostic) => {
-            warn!(diagnostic = %diagnostic, "local remote image paste key config diagnostic");
-            None
-        }
-    }
+    None
 }
 
 pub(super) fn endpoint_accepts_local_images(
