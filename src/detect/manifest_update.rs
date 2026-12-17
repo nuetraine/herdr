@@ -2,9 +2,8 @@ use std::{
     cmp::Ordering,
     collections::{BTreeMap, BTreeSet},
     fmt, fs,
-    io::{Read, Write},
+    io::Write,
     path::{Path, PathBuf},
-    process::Stdio,
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -13,9 +12,6 @@ use serde::{Deserialize, Serialize};
 use super::{agent_label, parse_agent_label, Agent};
 
 pub(crate) const MANIFEST_ENGINE_VERSION: u32 = 3;
-const DEFAULT_CATALOG_URL: &str = "https://herdr.dev/agent-detection/index.toml";
-const CATALOG_URL_ENV: &str = "HERDR_AGENT_DETECTION_MANIFEST_CATALOG_URL";
-const MAX_FETCH_BYTES: usize = 256 * 1024;
 
 #[derive(Debug, Clone)]
 pub(crate) struct ManifestVersion(String);
@@ -233,7 +229,7 @@ pub(crate) struct ManifestUpdateOutput {
 }
 
 pub(crate) fn check_and_update() -> Result<ManifestUpdateOutput, String> {
-    check_and_update_from_url(&catalog_url())
+    Err("remote agent-detection manifest updates are disabled in this intranet build".to_string())
 }
 
 fn check_and_update_from_url(url: &str) -> Result<ManifestUpdateOutput, String> {
@@ -498,62 +494,8 @@ fn state_root() -> PathBuf {
     crate::config::state_dir().join("agent-detection")
 }
 
-fn catalog_url() -> String {
-    std::env::var(CATALOG_URL_ENV)
-        .ok()
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty())
-        .unwrap_or_else(|| DEFAULT_CATALOG_URL.to_string())
-}
-
-fn fetch_text(url: &str) -> Result<String, String> {
-    let max_fetch_bytes = MAX_FETCH_BYTES.to_string();
-    let mut child = crate::noninteractive_process::curl_command()
-        .args([
-            "-sfL",
-            "--retry",
-            "2",
-            "--connect-timeout",
-            "5",
-            "--max-time",
-            "15",
-            "--max-filesize",
-            &max_fetch_bytes,
-            url,
-        ])
-        .stdout(Stdio::piped())
-        .spawn()
-        .map_err(|err| format!("curl failed: {err}"))?;
-
-    let mut bytes = Vec::new();
-    let Some(stdout) = child.stdout.as_mut() else {
-        let _ = child.kill();
-        let _ = child.wait();
-        return Err("curl stdout was not captured".to_string());
-    };
-    stdout
-        .take((MAX_FETCH_BYTES + 1) as u64)
-        .read_to_end(&mut bytes)
-        .map_err(|err| {
-            let _ = child.kill();
-            let _ = child.wait();
-            format!("failed to read curl response: {err}")
-        })?;
-    if bytes.len() > MAX_FETCH_BYTES {
-        let _ = child.kill();
-        let _ = child.wait();
-        return Err(format!(
-            "response from {url} exceeded {MAX_FETCH_BYTES} bytes"
-        ));
-    }
-
-    let status = child
-        .wait()
-        .map_err(|err| format!("curl wait failed: {err}"))?;
-    if !status.success() {
-        return Err(format!("failed to fetch {url}"));
-    }
-    String::from_utf8(bytes).map_err(|err| format!("response was not UTF-8: {err}"))
+fn fetch_text(_url: &str) -> Result<String, String> {
+    Err("remote agent-detection manifest updates are disabled in this intranet build".to_string())
 }
 
 fn base_url(url: &str) -> Result<String, String> {
@@ -674,221 +616,9 @@ contains = ["{contains}"]
     }
 
     #[test]
-    fn auto_update_reloads_manifest_cache_after_remote_commit() {
-        with_state_dir("auto-update-reloads-cache", || {
-            let old_catalog_url = std::env::var_os(CATALOG_URL_ENV);
-            let web_dir = std::env::temp_dir()
-                .join(format!("herdr-manifest-update-web-{}", std::process::id()));
-            let _ = fs::remove_dir_all(&web_dir);
-            fs::create_dir_all(&web_dir).unwrap();
-            fs::write(
-                web_dir.join("index.toml"),
-                r#"
-schema_version = 1
-
-[[agents]]
-id = "codex"
-path = "codex.toml"
-"#,
-            )
-            .unwrap();
-            fs::write(
-                web_dir.join("codex.toml"),
-                remote_manifest("9999.01.01.1", "auto-update-ready"),
-            )
-            .unwrap();
-            std::env::set_var(
-                CATALOG_URL_ENV,
-                format!(
-                    "file:///{}",
-                    web_dir
-                        .join("index.toml")
-                        .to_string_lossy()
-                        .replace('\\', "/")
-                        .trim_start_matches('/')
-                ),
-            );
-
-            let (tx, mut rx) = tokio::sync::mpsc::channel(1);
-            auto_update(tx);
-
-            let event = rx.try_recv().expect("manifest update event");
-            let crate::events::AppEvent::AgentDetectionManifestsUpdated { updated, .. } = event
-            else {
-                panic!("unexpected event");
-            };
-            assert_eq!(updated.len(), 1);
-            assert_eq!(updated[0].agent, Agent::Codex);
-
-            let explain = crate::detect::manifest::explain(Agent::Codex, "auto-update-ready");
-            assert_eq!(explain.state, crate::detect::AgentState::Idle);
-            assert!(matches!(
-                explain.source,
-                Some(crate::detect::manifest::ManifestSource::Remote { .. })
-            ));
-            assert_eq!(
-                explain.matched_rule.as_ref().map(|rule| rule.id.as_str()),
-                Some("idle")
-            );
-
-            match old_catalog_url {
-                Some(value) => std::env::set_var(CATALOG_URL_ENV, value),
-                None => std::env::remove_var(CATALOG_URL_ENV),
-            }
-            let _ = fs::remove_dir_all(&web_dir);
-        });
-    }
-
-    #[test]
-    fn auto_update_reloads_manifest_cache_when_remote_is_already_current() {
-        with_state_dir("auto-update-reloads-current-cache", || {
-            let initial = remote_manifest("9999.01.01.1", "initial-ready");
-            process_agent_manifest(Agent::Codex, &initial, 1).unwrap();
-            crate::detect::manifest::reload_manifests();
-
-            let old_catalog_url = std::env::var_os(CATALOG_URL_ENV);
-            let web_dir = std::env::temp_dir().join(format!(
-                "herdr-manifest-update-current-web-{}",
-                std::process::id()
-            ));
-            let _ = fs::remove_dir_all(&web_dir);
-            fs::create_dir_all(&web_dir).unwrap();
-            fs::write(
-                web_dir.join("index.toml"),
-                r#"
-schema_version = 1
-
-[[agents]]
-id = "codex"
-path = "codex.toml"
-"#,
-            )
-            .unwrap();
-            let current = remote_manifest("9999.01.01.2", "current-ready");
-            fs::write(web_dir.join("codex.toml"), &current).unwrap();
-            fs::write(remote_manifest_path(Agent::Codex), current).unwrap();
-            std::env::set_var(
-                CATALOG_URL_ENV,
-                format!(
-                    "file:///{}",
-                    web_dir
-                        .join("index.toml")
-                        .to_string_lossy()
-                        .replace('\\', "/")
-                        .trim_start_matches('/')
-                ),
-            );
-
-            let (tx, mut rx) = tokio::sync::mpsc::channel(1);
-            auto_update(tx);
-
-            let event = rx.try_recv().expect("manifest update event");
-            let crate::events::AppEvent::AgentDetectionManifestsUpdated { updated, .. } = event
-            else {
-                panic!("unexpected event");
-            };
-            assert!(updated.is_empty());
-
-            let explain = crate::detect::manifest::explain(Agent::Codex, "current-ready");
-            assert_eq!(explain.state, crate::detect::AgentState::Idle);
-            assert_eq!(explain.manifest_version.as_deref(), Some("9999.01.01.2"));
-            assert_eq!(
-                explain.matched_rule.as_ref().map(|rule| rule.id.as_str()),
-                Some("idle")
-            );
-
-            match old_catalog_url {
-                Some(value) => std::env::set_var(CATALOG_URL_ENV, value),
-                None => std::env::remove_var(CATALOG_URL_ENV),
-            }
-            let _ = fs::remove_dir_all(&web_dir);
-        });
-    }
-
-    #[test]
-    fn auto_update_does_not_reload_agents_whose_check_failed() {
-        with_state_dir("auto-update-skips-failed-agent", || {
-            let initial_codex = remote_manifest("9999.01.01.1", "codex-initial-ready");
-            process_agent_manifest(Agent::Codex, &initial_codex, 1).unwrap();
-            let initial_cursor =
-                remote_manifest_for("cursor", "9999.01.01.1", "cursor-initial-ready");
-            process_agent_manifest(Agent::Cursor, &initial_cursor, 1).unwrap();
-            crate::detect::manifest::reload_manifests();
-
-            let old_catalog_url = std::env::var_os(CATALOG_URL_ENV);
-            let web_dir = std::env::temp_dir().join(format!(
-                "herdr-manifest-update-partial-web-{}",
-                std::process::id()
-            ));
-            let _ = fs::remove_dir_all(&web_dir);
-            fs::create_dir_all(&web_dir).unwrap();
-            fs::write(
-                web_dir.join("index.toml"),
-                r#"
-schema_version = 1
-
-[[agents]]
-id = "codex"
-path = "codex.toml"
-
-[[agents]]
-id = "cursor"
-path = "missing-cursor.toml"
-"#,
-            )
-            .unwrap();
-            let current_codex = remote_manifest("9999.01.01.2", "codex-current-ready");
-            fs::write(web_dir.join("codex.toml"), &current_codex).unwrap();
-            fs::write(remote_manifest_path(Agent::Codex), current_codex).unwrap();
-            fs::write(
-                remote_manifest_path(Agent::Cursor),
-                remote_manifest_for("cursor", "9999.01.01.2", "cursor-current-ready"),
-            )
-            .unwrap();
-            std::env::set_var(
-                CATALOG_URL_ENV,
-                format!(
-                    "file:///{}",
-                    web_dir
-                        .join("index.toml")
-                        .to_string_lossy()
-                        .replace('\\', "/")
-                        .trim_start_matches('/')
-                ),
-            );
-
-            let (tx, mut rx) = tokio::sync::mpsc::channel(1);
-            auto_update(tx);
-
-            let event = rx.try_recv().expect("manifest update event");
-            let crate::events::AppEvent::AgentDetectionManifestsUpdated {
-                updated, activated, ..
-            } = event
-            else {
-                panic!("unexpected event");
-            };
-            assert!(updated.is_empty());
-            assert_eq!(activated, vec![Agent::Codex]);
-
-            let codex = crate::detect::manifest::explain(Agent::Codex, "codex-current-ready");
-            assert_eq!(codex.manifest_version.as_deref(), Some("9999.01.01.2"));
-            assert_eq!(
-                codex.matched_rule.as_ref().map(|rule| rule.id.as_str()),
-                Some("idle")
-            );
-            let cursor = crate::detect::manifest::explain(Agent::Cursor, "cursor-initial-ready");
-            assert_eq!(cursor.manifest_version.as_deref(), Some("9999.01.01.1"));
-            assert_eq!(
-                cursor.matched_rule.as_ref().map(|rule| rule.id.as_str()),
-                Some("idle")
-            );
-
-            match old_catalog_url {
-                Some(value) => std::env::set_var(CATALOG_URL_ENV, value),
-                None => std::env::remove_var(CATALOG_URL_ENV),
-            }
-            let _ = fs::remove_dir_all(&web_dir);
-        });
+    fn remote_manifest_update_is_disabled() {
+        let err = check_and_update().unwrap_err();
+        assert!(err.contains("disabled"));
     }
 
     #[test]

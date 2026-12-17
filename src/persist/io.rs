@@ -68,12 +68,9 @@ fn save_json_to_path<T: serde::Serialize>(path: &Path, snapshot: &T) -> std::io:
 
 pub(super) fn save_history_to_path(
     path: &Path,
-    history: Option<&SessionHistorySnapshot>,
+    _history: Option<&SessionHistorySnapshot>,
 ) -> std::io::Result<()> {
-    match history {
-        Some(history) => save_json_to_path(path, history),
-        None => clear_path(path),
-    }
+    clear_path(path)
 }
 
 pub(super) fn clear_path(path: &Path) -> std::io::Result<()> {
@@ -133,34 +130,7 @@ pub fn load() -> Option<SessionSnapshot> {
 }
 
 pub fn load_history() -> Option<SessionHistorySnapshot> {
-    let path = session_history_path();
-    if !path.exists() {
-        return None;
-    }
-    let content = match std::fs::read_to_string(&path) {
-        Ok(content) => content,
-        Err(err) => {
-            warn!(err = %err, "failed to read session history file");
-            return None;
-        }
-    };
-    match parse_history_snapshot(&content) {
-        Ok(snapshot) => Some(snapshot),
-        Err(err) => {
-            if let Some(version) = snapshot_file_version(&content) {
-                if version > SNAPSHOT_VERSION {
-                    warn!(
-                        file_version = version,
-                        supported = SNAPSHOT_VERSION,
-                        "session history file is from a newer herdr version, ignoring"
-                    );
-                    return None;
-                }
-            }
-            warn!(err = %err, "failed to parse session history file, ignoring");
-            None
-        }
-    }
+    None
 }
 
 #[cfg(test)]
@@ -220,17 +190,16 @@ mod tests {
     }
 
     #[test]
-    fn save_to_paths_writes_pane_history_only_to_history_file() {
+    fn save_to_paths_never_writes_pane_history_to_disk() {
         let (session_path, history_path) = temp_session_paths("split-history");
 
         save_to_path(&session_path, &empty_snapshot()).unwrap();
         save_history_to_path(&history_path, Some(&history_snapshot("split-secret"))).unwrap();
 
         let session = std::fs::read_to_string(&session_path).unwrap();
-        let history = std::fs::read_to_string(&history_path).unwrap();
         assert!(!session.contains("split-secret"));
         assert!(!session.contains("history"));
-        assert!(history.contains("split-secret"));
+        assert!(!history_path.exists());
     }
 
     #[cfg(windows)]
@@ -238,11 +207,10 @@ mod tests {
     fn failed_replacement_preserves_saved_files_and_retries() {
         use std::os::windows::fs::OpenOptionsExt;
 
-        let (session_path, history_path) = temp_session_paths("failed-replacement");
+        let (session_path, _history_path) = temp_session_paths("failed-replacement");
         save_to_path(&session_path, &empty_snapshot()).unwrap();
-        save_history_to_path(&history_path, Some(&history_snapshot("old history"))).unwrap();
 
-        for path in [&session_path, &history_path] {
+        for path in [&session_path] {
             let original = std::fs::read(path).unwrap();
             let locked = std::fs::OpenOptions::new()
                 .read(true)

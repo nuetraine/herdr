@@ -545,7 +545,7 @@ impl HeadlessServer {
                     protocol::SemanticNotification {
                         kind: protocol::SemanticNotificationKind::UpdateInstalled,
                         title: format!("Herdr v{version} available"),
-                        body: Some(crate::update::update_install_instruction(&install_command)),
+                        body: Some(crate::build_info::update_install_instruction(&install_command)),
                         sound: None,
                         agent: None,
                         workspace_id: None,
@@ -566,7 +566,7 @@ impl HeadlessServer {
                         } else {
                             Some(format!(
                                 "v{version} available: {}",
-                                crate::update::update_install_instruction(&install_command)
+                                crate::build_info::update_install_instruction(&install_command)
                             ))
                         }
                     } else {

@@ -473,14 +473,11 @@ fn connect_once(
             })?;
             (stream, Box::new(()))
         }
-        ConnectTarget::Ssh(profile) => {
-            let connected = crate::remote::connect_saved_ssh(
-                profile.id.as_str(),
-                &profile.target,
-                &profile.session,
-                Arc::clone(&cancelled),
-            )?;
-            (connected.stream, Box::new(connected.bridge))
+        ConnectTarget::Ssh(_profile) => {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::Unsupported,
+                "remote SSH endpoints are disabled in this intranet build",
+            ));
         }
     };
     let handshake = super::super::do_handshake(
@@ -537,8 +534,8 @@ fn connect_once(
     })
 }
 
-fn failure_needs_attention(error: &std::io::Error) -> bool {
-    crate::remote::saved_ssh_failure_needs_attention(error)
+fn failure_needs_attention(_error: &std::io::Error) -> bool {
+    false
 }
 
 fn handshake_error(error: crate::client::ClientError) -> std::io::Error {

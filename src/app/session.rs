@@ -48,13 +48,7 @@ impl App {
                 self.state.active,
                 self.state.selected,
             );
-            let history = self.persist_pane_history.then(|| {
-                crate::persist::capture_history(
-                    &snapshot,
-                    &self.state.workspaces,
-                    &self.terminal_runtimes,
-                )
-            });
+            let history = None;
             SessionSaveJob::Save { snapshot, history }
         }
     }
