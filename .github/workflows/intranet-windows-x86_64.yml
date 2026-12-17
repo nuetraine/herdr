@@ -168,7 +168,7 @@ jobs:
           "$hash  herdr.exe" | Out-File -FilePath (Join-Path $dist "SHA256SUMS.txt") -Encoding ascii
 
       - name: Upload Windows x86_64 artifact
-        uses: actions/upload-artifact@b7c566a772e695a99d8049684a8e0713e8729a6b # v6.0.0
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
           name: herdr-intranet-windows-x86_64
           path: dist-intranet/
